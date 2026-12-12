@@ -36,6 +36,7 @@ export interface Recognition {
   continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
+  onspeechstart?: (() => void) | null;
   onresult: ((event: RecognitionEvent) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -90,38 +91,53 @@ interface Options {
   intercept?: (utterance: string) => boolean;
   /** Return true to stop listening as soon as this much has been heard, without waiting for silence. */
   endEarly?: (heardSoFar: string) => boolean;
+  /** When true, listen quietly in the background and call `onWake` as soon as someone speaks. */
+  standby?: boolean;
+  onWake?: () => void;
 }
 
 /**
  * One voice conversation turn at a time: listen, think, speak with live captions.
+ * In standby mode (while the photo screensaver is showing), listens quietly in the background
+ * so speaking wakes the screen and immediately captures the question.
  * Falls back gracefully: without speech recognition the caller can `submit` typed text,
  * and without speech synthesis the reply is shown as captions only.
  */
-export function useSpeech({ respond, intercept, endEarly }: Options) {
+export function useSpeech({ respond, intercept, endEarly, standby = false, onWake }: Options) {
   const [status, setStatus] = useState<VoiceStatus>('idle');
   const [heard, setHeard] = useState('');
   const [caption, setCaption] = useState<Caption | null>(null);
   const [notice, setNotice] = useState<VoiceNotice>('none');
   // True once the microphone was blocked or voice input broke, until it works again.
   const [voiceInputFailed, setVoiceInputFailed] = useState(false);
+  // True while background voice-wake is actively listening on the screensaver.
+  const [standbyListening, setStandbyListening] = useState(false);
 
   const [canListen] = useState(() => getRecognitionCtor() !== undefined);
 
   // Each new turn gets a number; callbacks from an older turn check it and do nothing.
   const turn = useRef(0);
   const recognition = useRef<Recognition | null>(null);
+  // Distinguishes a background standby session from an active listening turn.
+  const isStandbySession = useRef(false);
+  // Set if background auto-start is refused (e.g. needs a click first); cleared on user gesture.
+  const standbyBlocked = useRef(false);
   // Held in a ref so the browser cannot garbage-collect it mid-speech (which drops its end event).
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
   const timers = useRef<number[]>([]);
   const respondRef = useRef(respond);
   const interceptRef = useRef(intercept);
   const endEarlyRef = useRef(endEarly);
+  const standbyRef = useRef(standby);
+  const onWakeRef = useRef(onWake);
 
   useEffect(() => {
     respondRef.current = respond;
     interceptRef.current = intercept;
     endEarlyRef.current = endEarly;
-  }, [respond, intercept, endEarly]);
+    standbyRef.current = standby;
+    onWakeRef.current = onWake;
+  }, [respond, intercept, endEarly, standby, onWake]);
 
   const clearTimers = useCallback(() => {
     for (const id of timers.current) window.clearTimeout(id);
@@ -132,10 +148,12 @@ export function useSpeech({ respond, intercept, endEarly }: Options) {
   const beginTurn = useCallback(() => {
     turn.current += 1;
     clearTimers();
+    isStandbySession.current = false;
+    setStandbyListening(false);
     if (recognition.current) {
       const active = recognition.current;
       recognition.current = null;
-      active.onresult = active.onerror = active.onend = null;
+      active.onspeechstart = active.onresult = active.onerror = active.onend = null;
       try {
         active.abort();
       } catch {
@@ -285,12 +303,14 @@ export function useSpeech({ respond, intercept, endEarly }: Options) {
       recognition.current = null;
       const said = (finalText || latestText).trim();
       if (said) {
+        standbyBlocked.current = false;
         setVoiceInputFailed(false);
         void submit(said);
         return;
       }
       setStatus('idle');
       if (errorCode === 'not-allowed' || errorCode === 'service-not-allowed') {
+        standbyBlocked.current = true;
         setNotice('mic-blocked');
         setVoiceInputFailed(true);
       } else if (errorCode === 'network' || errorCode === 'audio-capture' || errorCode === 'language-not-supported') {
@@ -308,6 +328,8 @@ export function useSpeech({ respond, intercept, endEarly }: Options) {
     setStatus('listening');
     try {
       active.start();
+      // A manual tap succeeded in opening the mic, so background voice-wake can run next time too.
+      standbyBlocked.current = false;
     } catch {
       recognition.current = null;
       setStatus('idle');
@@ -326,6 +348,142 @@ export function useSpeech({ respond, intercept, endEarly }: Options) {
     },
     [beginTurn, speak],
   );
+
+  /** Background listening during the photo screensaver: wakes and captures the first spoken sentence. */
+  const startStandby = useCallback(() => {
+    const Ctor = getRecognitionCtor();
+    if (!Ctor || !standbyRef.current) return;
+
+    const thisTurn = beginTurn();
+    setCaption(null);
+    const active = new Ctor();
+    active.lang = 'en-US';
+    active.continuous = false;
+    active.interimResults = true;
+    active.maxAlternatives = 1;
+
+    let woke = false;
+    let finalText = '';
+    let latestText = '';
+    let errorCode = '';
+
+    const wakeNow = () => {
+      if (woke || thisTurn !== turn.current) return;
+      woke = true;
+      // Promote this recognition session to an active turn before notifying the view.
+      isStandbySession.current = false;
+      setStandbyListening(false);
+      setHeard('');
+      setCaption(null);
+      setNotice('none');
+      setStatus('listening');
+      onWakeRef.current?.();
+    };
+
+    active.onspeechstart = () => {
+      wakeNow();
+    };
+    active.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (result.isFinal) finalText += result[0].transcript;
+        else interim += result[0].transcript;
+      }
+      latestText = `${finalText} ${interim}`.trim();
+      if (thisTurn !== turn.current) return;
+      if (latestText) {
+        wakeNow();
+        setHeard(latestText);
+      }
+      if (latestText && endEarlyRef.current?.(latestText)) {
+        try {
+          active.stop();
+        } catch {
+          // Already stopping.
+        }
+      }
+    };
+    active.onerror = (event) => {
+      errorCode = event.error;
+    };
+    active.onend = () => {
+      if (thisTurn !== turn.current) return;
+      recognition.current = null;
+      isStandbySession.current = false;
+
+      const said = (finalText || latestText).trim();
+      if (said) {
+        standbyBlocked.current = false;
+        setVoiceInputFailed(false);
+        if (!woke) wakeNow();
+        void submit(said);
+        return;
+      }
+
+      if (
+        errorCode === 'not-allowed' ||
+        errorCode === 'service-not-allowed' ||
+        errorCode === 'audio-capture' ||
+        errorCode === 'language-not-supported'
+      ) {
+        // Quietly pause background wake without showing an error banner on the photo frame.
+        standbyBlocked.current = true;
+        setStandbyListening(false);
+        setStatus('idle');
+        return;
+      }
+
+      if (woke) {
+        // Sound woke the screen, but no words came through; leave the screen awake and calm.
+        setStatus('idle');
+        return;
+      }
+
+      // Silence timeout in standby: listen again after a brief pause.
+      if (standbyRef.current) {
+        const delay = errorCode === 'network' ? 3000 : 350;
+        timers.current.push(
+          window.setTimeout(() => {
+            if (thisTurn === turn.current && standbyRef.current && !standbyBlocked.current) {
+              startStandby();
+            }
+          }, delay),
+        );
+      } else {
+        setStandbyListening(false);
+      }
+    };
+
+    recognition.current = active;
+    isStandbySession.current = true;
+    try {
+      active.start();
+      setStandbyListening(true);
+    } catch {
+      recognition.current = null;
+      isStandbySession.current = false;
+      standbyBlocked.current = true;
+      setStandbyListening(false);
+    }
+  }, [beginTurn, submit]);
+
+  /** Lets the user explicitly enable voice-wake from the screensaver if auto-start needed a tap. */
+  const enableStandby = useCallback(() => {
+    standbyBlocked.current = false;
+    if (standbyRef.current) startStandby();
+  }, [startStandby]);
+
+  useEffect(() => {
+    if (standby) {
+      if (status === 'idle' && canListen && !voiceInputFailed && !standbyBlocked.current && !isStandbySession.current) {
+        startStandby();
+      }
+    } else if (isStandbySession.current) {
+      // The user woke the screen by tapping; stop the background standby listener cleanly.
+      beginTurn();
+    }
+  }, [standby, status, canListen, voiceInputFailed, startStandby, beginTurn]);
 
   /** Stops listening or speaking and returns to idle. */
   const stop = useCallback(() => {
@@ -356,5 +514,18 @@ export function useSpeech({ respond, intercept, endEarly }: Options) {
   // Leaving the screen (for example opening the Family view) ends the turn quietly.
   useEffect(() => () => void beginTurn(), [beginTurn]);
 
-  return { status, heard, caption, notice, canListen, voiceInputFailed, toggle, submit, stop, announce };
+  return {
+    status,
+    heard,
+    caption,
+    notice,
+    canListen,
+    voiceInputFailed,
+    standbyListening,
+    enableStandby,
+    toggle,
+    submit,
+    stop,
+    announce,
+  };
 }
