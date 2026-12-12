@@ -20,9 +20,14 @@ import { join } from 'node:path';
 export interface Contact {
   id: string;
   name: string;
-  /** Phone number or email address used for iMessage. */
+  /** Phone number or email address used for iMessage. May be empty for a demo contact. */
   handle: string;
+  /** For demos: sending to this contact goes through every step but never reaches Messages. */
+  demo?: boolean;
 }
+
+/** How long a pretend send takes, so it feels like a real one. */
+const DEMO_SEND_MS = 1500;
 
 const CONTACTS_FILE = join(process.cwd(), 'contacts.local.json');
 /** Messages can only attach files from places it is allowed to read, so pictures are kept here. */
@@ -100,10 +105,13 @@ function parseContacts(value: unknown): Contact[] | null {
     if (typeof entry !== 'object' || entry === null) return null;
     const v = entry as Record<string, unknown>;
     const name = typeof v.name === 'string' ? v.name.trim().slice(0, 60) : '';
-    const handle = cleanHandle(v.handle);
-    if (!name || !handle) return null;
+    const demo = v.demo === true;
+    const blank = typeof v.handle !== 'string' || v.handle.trim() === '';
+    // A demo contact needs no number; anyone real does.
+    const handle = demo && blank ? '' : cleanHandle(v.handle);
+    if (!name || handle === null) return null;
     const id = typeof v.id === 'string' && /^[\w-]{1,60}$/.test(v.id) ? v.id : randomUUID();
-    contacts.push({ id, name, handle });
+    contacts.push(demo ? { id, name, handle, demo } : { id, name, handle });
   }
   return contacts;
 }
@@ -178,7 +186,12 @@ export async function handleSendPhoto(req: IncomingMessage, res: ServerResponse)
   try {
     await mkdir(PHOTO_DIR, { recursive: true });
     await writeFile(file, image);
-    await sendWithMessages(contact.handle, file);
+    if (contact.demo) {
+      await new Promise((resolve) => setTimeout(resolve, DEMO_SEND_MS));
+      console.log(`[messages] Demo contact ${contact.name}: pretended to send (nothing went to Messages).`);
+    } else {
+      await sendWithMessages(contact.handle, file);
+    }
   } catch (error) {
     console.error(`[messages] Could not send a picture to ${contact.name}: ${error instanceof Error ? error.message : error}`);
     return send(res, 502, { error: 'send_failed' });
@@ -186,66 +199,3 @@ export async function handleSendPhoto(req: IncomingMessage, res: ServerResponse)
   send(res, 200, { ok: true, name: contact.name });
 }
 
-/** Reads every person's name, phone numbers and emails from the Contacts app in one pass. */
-const READ_CONTACTS_SCRIPT = `
-const people = Application('Contacts').people;
-const names = people.name();
-const phones = people.phones.value();
-const emails = people.emails.value();
-JSON.stringify(names.map((name, i) => [name, phones[i] || [], emails[i] || []]));
-`;
-
-export interface MacContact {
-  name: string;
-  /** Phone numbers and emails, cleaned up so they can be used for iMessage. */
-  handles: string[];
-}
-
-function readMacContacts(): Promise<MacContact[]> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      'osascript',
-      ['-l', 'JavaScript', '-e', READ_CONTACTS_SCRIPT],
-      { timeout: 60000, maxBuffer: 32 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        if (error) {
-          const detail = `exit ${error.code ?? '?'}${error.signal ? `, signal ${error.signal}` : ''}`;
-          reject(new Error(`${stderr.trim() || 'osascript failed'} (${detail})`));
-          return;
-        }
-        try {
-          const rows = JSON.parse(stdout) as [unknown, unknown[], unknown[]][];
-          const contacts = rows.flatMap(([name, phones, emails]) => {
-            if (typeof name !== 'string' || !name.trim()) return [];
-            const handles = [...new Set([...phones, ...emails].map(cleanHandle).filter((h): h is string => h !== null))];
-            return handles.length > 0 ? [{ name: name.trim(), handles }] : [];
-          });
-          contacts.sort((a, b) => a.name.localeCompare(b.name));
-          resolve(contacts);
-        } catch (parseError) {
-          reject(parseError);
-        }
-      },
-    );
-  });
-}
-
-/**
- * GET /api/mac-contacts: the address book of this Mac, for the family to pick photo contacts from.
- * The custom header cannot be sent by another website without the browser asking first, which the
- * server never allows, so only this app's own page can read the list.
- */
-export async function handleMacContacts(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  if (req.method !== 'GET') return send(res, 405, { error: 'method_not_allowed' });
-  if (req.headers['x-babyvc'] !== '1') return send(res, 403, { error: 'forbidden' });
-  if (process.platform !== 'darwin') return send(res, 501, { error: 'needs_mac' });
-  try {
-    send(res, 200, { contacts: await readMacContacts() });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    // -1743: the user has not allowed this app to use Contacts.
-    const denied = /-1743|not authori[sz]ed|not allowed/i.test(message);
-    console.error(`[contacts] Could not read the Mac's contacts: ${message}`);
-    send(res, denied ? 403 : 502, { error: denied ? 'not_allowed' : 'read_failed' });
-  }
-}

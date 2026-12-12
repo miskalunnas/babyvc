@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  findNamedContact,
   findSendTarget,
   isCloseCommand,
   isNo,
   isRetakeCommand,
   isSaveCommand,
+  isSendRequest,
   isShutterCommand,
   isYes,
 } from '../camera/photoCommands';
@@ -15,11 +17,16 @@ interface Props {
   onClose: () => void;
 }
 
-/** review: looking at the picture. confirm: asked "Send this picture to Anna?". sending: waiting for Messages. */
-type Mode = 'starting' | 'live' | 'review' | 'confirm' | 'sending' | 'error';
+/**
+ * offer: just asked "Would you like to send it to someone?". choose: asked "Who should I send it to?".
+ * confirm: asked "Send this picture to Anna?". sending: waiting for Messages. review: looking at the picture.
+ */
+type Mode = 'starting' | 'live' | 'offer' | 'choose' | 'confirm' | 'sending' | 'review' | 'error';
 
 /** Ignore further commands for this long after one fires, so one "cheese" takes one picture. */
 const COMMAND_COOLDOWN_MS = 1500;
+/** The picture is taken by itself this long after the camera is showing. */
+const AUTO_SHOT_SECONDS = 2;
 
 function fileName(at: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -46,7 +53,7 @@ function say(text: string, done?: () => void) {
   const finish = () => {
     if (finished) return;
     finished = true;
-    quietUntil = Date.now() + 800;
+    quietUntil = Date.now() + 400;
     done?.();
   };
   line.onend = finish;
@@ -63,8 +70,9 @@ function nameList(contacts: Contact[]): string {
 }
 
 /**
- * Full-screen camera. The picture is taken only on command: saying "cheese", "take it", "snap" or
- * "now", or tapping the big button. Afterwards "send it to Anna" texts it by iMessage once confirmed.
+ * Full-screen camera, run entirely by voice. The picture is taken by itself two seconds after the
+ * camera is showing, with a countdown on screen. Afterwards the companion offers to send it, asks who to, and texts
+ * it by iMessage once confirmed.
  * Saying "close" or "done" goes back.
  */
 export function CameraView({ onClose }: Props) {
@@ -73,7 +81,13 @@ export function CameraView({ onClose }: Props) {
   const [mode, setMode] = useState<Mode>('starting');
   const [photo, setPhoto] = useState<{ url: string; at: Date } | null>(null);
   const [flash, setFlash] = useState(false);
-  const [voiceOn, setVoiceOn] = useState(false);
+  /** True once the live picture is actually on screen; the countdown starts from then. */
+  const [playing, setPlaying] = useState(false);
+  /** Seconds left before the picture is taken, or null when no countdown is running. */
+  const [countdown, setCountdown] = useState<number | null>(null);
+  // 'pending' until listening starts; buttons appear only if voice turns out not to work ('off').
+  const [voice, setVoice] = useState<'pending' | 'on' | 'off'>(() => (getRecognitionCtor() ? 'pending' : 'off'));
+  const voiceOn = voice !== 'off';
   const [saved, setSaved] = useState(false);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [target, setTarget] = useState<Contact | null>(null);
@@ -82,6 +96,8 @@ export function CameraView({ onClose }: Props) {
 
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const contactsRef = useRef(contacts);
+  contactsRef.current = contacts;
 
   useEffect(() => {
     fetchContacts()
@@ -91,7 +107,8 @@ export function CameraView({ onClose }: Props) {
 
   const capture = useCallback(() => {
     const v = video.current;
-    if (!v || modeRef.current !== 'live' || !v.videoWidth) return;
+    const current = modeRef.current;
+    if (current !== 'live' || !v || !v.videoWidth) return;
     const canvas = document.createElement('canvas');
     canvas.width = v.videoWidth;
     canvas.height = v.videoHeight;
@@ -107,8 +124,14 @@ export function CameraView({ onClose }: Props) {
     setProblem('');
     setFlash(true);
     window.setTimeout(() => setFlash(false), 250);
-    setMode('review');
-    say('Got it.');
+    // With someone to send to, offer right away; otherwise just confirm the picture was taken.
+    if (contactsRef.current.length > 0) {
+      setMode('offer');
+      say('Got it. Would you like to send it to someone?');
+    } else {
+      setMode('review');
+      say('Got it.');
+    }
   }, []);
 
   const save = useCallback(() => {
@@ -127,6 +150,8 @@ export function CameraView({ onClose }: Props) {
     setSentTo([]);
     setProblem('');
     setTarget(null);
+    // The video element comes back fresh, so the countdown waits for it to start playing again.
+    setPlaying(false);
     setMode('live');
   }, []);
 
@@ -143,7 +168,8 @@ export function CameraView({ onClose }: Props) {
       setProblem('No one is set up for pictures yet. Your family can add people in the Family view.');
       say('No one is set up for pictures yet.');
     } else {
-      setProblem(`I can send it to ${nameList(contacts)}.`);
+      setProblem('');
+      setMode('choose');
       say(`Who should I send it to? I can send it to ${nameList(contacts)}.`);
     }
   }, [contacts]);
@@ -207,6 +233,27 @@ export function CameraView({ onClose }: Props) {
     }
   }, [mode]);
 
+  // Once the camera is showing, count down and take the picture by itself.
+  useEffect(() => {
+    if (mode !== 'live' || !playing) {
+      setCountdown(null);
+      return;
+    }
+    let left = AUTO_SHOT_SECONDS;
+    setCountdown(left);
+    const tick = window.setInterval(() => {
+      left -= 1;
+      if (left > 0) {
+        setCountdown(left);
+        return;
+      }
+      window.clearInterval(tick);
+      setCountdown(null);
+      capture();
+    }, 1000);
+    return () => window.clearInterval(tick);
+  }, [mode, playing, capture]);
+
   // Listen for commands the whole time the camera is open.
   useEffect(() => {
     const Ctor = getRecognitionCtor();
@@ -227,12 +274,20 @@ export function CameraView({ onClose }: Props) {
         if (isNo(text)) a.cancelSend();
         else if (isYes(text)) void a.confirmSend();
         else acted = false;
+      } else if (current === 'offer' || current === 'choose') {
+        // Answers to "Would you like to send it to someone?" and "Who should I send it to?".
+        if (!isFinal) return false;
+        const named = findNamedContact(text, a.contacts);
+        if (named) a.askToSend(named);
+        else if (isNo(text)) a.cancelSend();
+        else if (current === 'offer' && (isYes(text) || isSendRequest(text))) a.askWho();
+        else if (isCloseCommand(text)) a.onClose();
+        else if (isRetakeCommand(text)) a.retake();
+        else acted = false;
       } else if (current === 'sending') {
         acted = false;
       } else if (isCloseCommand(text)) {
         a.onClose();
-      } else if (current === 'live' && isShutterCommand(text)) {
-        a.capture();
       } else if (current === 'review') {
         // Names are matched on the finished sentence, so "send it to" is not answered before the name.
         const sendTo = isFinal ? findSendTarget(text, a.contacts) : null;
@@ -270,26 +325,28 @@ export function CameraView({ onClose }: Props) {
         }
       };
       r.onerror = (event) => {
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed' || event.error === 'audio-capture') {
           alive = false;
-          setVoiceOn(false);
+          setVoice('off');
         }
       };
       r.onend = () => {
         active = null;
-        if (alive) restartTimer = window.setTimeout(start, 300);
+        if (alive) restartTimer = window.setTimeout(start, 100);
       };
       active = r;
       try {
         r.start();
-        setVoiceOn(true);
+        setVoice('on');
       } catch {
-        setVoiceOn(false);
+        setVoice('off');
       }
     };
 
-    // Speak the cue first, so the companion's own voice is not taken as a command.
-    say('Here is the camera. Say cheese when you want the picture.', start);
+    // Listen straight away so the picture can be taken quickly. The short cue has no command words,
+    // and anything heard while it plays is thrown away anyway.
+    start();
+    say('Smile.');
 
     return () => {
       alive = false;
@@ -306,12 +363,20 @@ export function CameraView({ onClose }: Props) {
     };
   }, []);
 
-  const showingPhoto = photo && (mode === 'review' || mode === 'confirm' || mode === 'sending');
+  const showingPhoto = photo && mode !== 'starting' && mode !== 'live' && mode !== 'error';
   const firstName = contacts[0]?.name.split(/\s+/)[0];
 
   let hint = ' ';
   if (mode === 'live') {
-    hint = voiceOn ? 'Say “cheese” or tap the button to take the picture.' : 'Tap the button to take the picture.';
+    hint = voiceOn
+      ? 'Taking the picture in a moment. Smile! Say \u201Cclose\u201D to stop.'
+      : 'Taking the picture in a moment. Smile!';
+  } else if (mode === 'starting') {
+    hint = '\u00A0';
+  } else if (mode === 'offer') {
+    hint = 'Would you like to send it to someone? Say \u201Cyes\u201D, a name, or \u201Cno\u201D.';
+  } else if (mode === 'choose') {
+    hint = `Who should I send it to? Say ${nameList(contacts)}.`;
   } else if (mode === 'confirm' && target) {
     hint = `Send this picture to ${target.name}? Say “yes” or “no”.`;
   } else if (mode === 'sending' && target) {
@@ -326,19 +391,33 @@ export function CameraView({ onClose }: Props) {
 
   return (
     <main className="camera">
-      <div className="camera-top">
-        <button type="button" className="family-link" onClick={onClose}>
-          Close camera
-        </button>
-      </div>
+      {!voiceOn && (
+        <div className="camera-top">
+          <button type="button" className="family-link" onClick={onClose}>
+            Close camera
+          </button>
+        </div>
+      )}
 
       <div className="camera-frame">
         {showingPhoto ? (
           <img className="camera-media" src={photo.url} alt="The picture you just took" />
         ) : (
-          <video ref={video} className="camera-media camera-media--mirror" autoPlay playsInline muted />
+          <video
+            ref={video}
+            className="camera-media camera-media--mirror"
+            autoPlay
+            playsInline
+            muted
+            onPlaying={() => setPlaying(true)}
+          />
         )}
         {mode === 'starting' && <p className="camera-overlay">Opening the camera...</p>}
+        {mode === 'live' && countdown !== null && (
+          <span className="camera-countdown" aria-hidden="true">
+            {countdown}
+          </span>
+        )}
         {mode === 'error' && (
           <p className="camera-overlay">
             The camera is not available. Please allow camera access in the browser, then try again.
@@ -351,46 +430,66 @@ export function CameraView({ onClose }: Props) {
         {hint}
       </p>
 
-      <div className="camera-actions">
-        {mode === 'live' && (
-          <button type="button" className="shutter" onClick={capture} aria-label="Take the picture">
-            <span className="shutter-inner" aria-hidden="true" />
-          </button>
-        )}
-        {mode === 'confirm' && (
-          <>
-            <button type="button" className="btn btn--primary camera-btn" onClick={() => void confirmSend()}>
-              Yes, send it
+      {/* Everything is done by voice. Buttons appear only when the microphone cannot be used. */}
+      {!voiceOn && (
+        <div className="camera-actions">
+          {mode === 'live' && (
+            <button type="button" className="shutter" onClick={capture} aria-label="Take the picture">
+              <span className="shutter-inner" aria-hidden="true" />
             </button>
-            <button type="button" className="btn camera-btn" onClick={cancelSend}>
-              No
-            </button>
-          </>
-        )}
-        {mode === 'review' && (
-          <>
-            {contacts.map((contact) => (
-              <button
-                key={contact.id}
-                type="button"
-                className="btn btn--primary camera-btn"
-                onClick={() => askToSend(contact)}
-              >
-                {sentTo.includes(contact.name) ? `Sent to ${contact.name}` : `Send to ${contact.name}`}
+          )}
+          {(mode === 'offer' || mode === 'choose') && (
+            <>
+              {contacts.map((contact) => (
+                <button
+                  key={contact.id}
+                  type="button"
+                  className="btn btn--primary camera-btn"
+                  onClick={() => askToSend(contact)}
+                >
+                  Send to {contact.name}
+                </button>
+              ))}
+              <button type="button" className="btn camera-btn" onClick={cancelSend}>
+                No thanks
               </button>
-            ))}
-            <button type="button" className="btn camera-btn" onClick={save} disabled={saved}>
-              {saved ? 'Saved' : 'Save picture'}
-            </button>
-            <button type="button" className="btn camera-btn" onClick={retake}>
-              Take another
-            </button>
-            <button type="button" className="btn btn--quiet camera-btn" onClick={onClose}>
-              Done
-            </button>
-          </>
-        )}
-      </div>
+            </>
+          )}
+          {mode === 'confirm' && (
+            <>
+              <button type="button" className="btn btn--primary camera-btn" onClick={() => void confirmSend()}>
+                Yes, send it
+              </button>
+              <button type="button" className="btn camera-btn" onClick={cancelSend}>
+                No
+              </button>
+            </>
+          )}
+          {mode === 'review' && (
+            <>
+              {contacts.map((contact) => (
+                <button
+                  key={contact.id}
+                  type="button"
+                  className="btn btn--primary camera-btn"
+                  onClick={() => askToSend(contact)}
+                >
+                  {sentTo.includes(contact.name) ? `Sent to ${contact.name}` : `Send to ${contact.name}`}
+                </button>
+              ))}
+              <button type="button" className="btn camera-btn" onClick={save} disabled={saved}>
+                {saved ? 'Saved' : 'Save picture'}
+              </button>
+              <button type="button" className="btn camera-btn" onClick={retake}>
+                Take another
+              </button>
+              <button type="button" className="btn btn--quiet camera-btn" onClick={onClose}>
+                Done
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </main>
   );
 }

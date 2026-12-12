@@ -25,20 +25,29 @@ export function isSaveCommand(text: string): boolean {
   return /\b(save|keep)\b/i.test(text);
 }
 
-/**
- * For "send it to Anna" or "text this to Peter": the contact whose name was said.
- * Returns 'unknown' when sending was asked for but no listed name was heard, and null when it was not asked for.
- */
-export function findSendTarget<T extends { name: string }>(text: string, contacts: T[]): T | 'unknown' | null {
+/** The listed contact whose name was said ("Anna", "to Anna please"), or null. */
+export function findNamedContact<T extends { name: string }>(text: string, contacts: T[]): T | null {
   const said = text.toLowerCase();
-  if (!/\b(send|text|share|message|show)\b/.test(said)) return null;
   const words = (name: string) => name.toLowerCase().split(/\s+/).filter(Boolean);
   const has = (word: string) => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(said);
   // A full-name match wins over a first-name match ("Anna Smith" over "Anna Jones" when both are listed).
   const full = contacts.find((c) => words(c.name).every(has));
   if (full) return full;
-  const first = contacts.find((c) => has(words(c.name)[0] ?? ''));
-  return first ?? 'unknown';
+  return contacts.find((c) => has(words(c.name)[0] ?? '')) ?? null;
+}
+
+/** Asking to send, as in "send it to Anna", "text this to Peter" or just "send it". */
+export function isSendRequest(text: string): boolean {
+  return /\b(send|text|share|message|show)\b/i.test(text);
+}
+
+/**
+ * For "send it to Anna" or "text this to Peter": the contact whose name was said.
+ * Returns 'unknown' when sending was asked for but no listed name was heard, and null when it was not asked for.
+ */
+export function findSendTarget<T extends { name: string }>(text: string, contacts: T[]): T | 'unknown' | null {
+  if (!isSendRequest(text)) return null;
+  return findNamedContact(text, contacts) ?? 'unknown';
 }
 
 export function isYes(text: string): boolean {

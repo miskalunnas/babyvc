@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { wantsPhoto } from '../camera/photoCommands';
 import { ask } from '../companion/companion';
 import { DateTimeHeader } from '../components/DateTimeHeader';
@@ -14,6 +14,13 @@ interface Props {
   onOpenFamily: () => void;
   /** Called when the senior asks to take a picture. */
   onOpenCamera: () => void;
+}
+
+/** Set once the greeting has been heard, so coming back from the Family view or the camera does not repeat it. */
+let greeted = false;
+
+function greetingFor(name: string): string {
+  return `Good morning ${name}, the weather is lovely today, you should go for a brisk walk today to enjoy it.`;
 }
 
 const NOTICE_TEXT: Record<Exclude<VoiceNotice, 'none'>, string> = {
@@ -49,8 +56,38 @@ export function SeniorView({ seniorName, getState, recordCheckIn, onOpenFamily, 
     [onOpenCamera],
   );
 
-  const speech = useSpeech({ respond, intercept });
+  // "Take a picture" opens the camera the moment it is heard, without waiting for a pause.
+  const speech = useSpeech({ respond, intercept, endEarly: wantsPhoto });
   const { status, caption, heard, notice, canListen } = speech;
+
+  // Greet the senior as soon as the app opens.
+  const { announce } = speech;
+  useEffect(() => {
+    if (greeted) return;
+    const text = greetingFor(seniorName);
+    // The words appear as captions right away. Browsers only allow speaking aloud after the page has
+    // been tapped or clicked once, so without that it is spoken on the first tap instead.
+    announce(text);
+    if (navigator.userActivation?.hasBeenActive ?? true) {
+      greeted = true;
+      return;
+    }
+    const onFirstTouch = (event: Event) => {
+      // This first tap only plays the greeting; it does not also start listening or open anything.
+      event.preventDefault();
+      event.stopPropagation();
+      stopWaiting();
+      greeted = true;
+      announce(text);
+    };
+    const stopWaiting = () => {
+      window.removeEventListener('click', onFirstTouch, true);
+      window.removeEventListener('keydown', onFirstTouch, true);
+    };
+    window.addEventListener('click', onFirstTouch, true);
+    window.addEventListener('keydown', onFirstTouch, true);
+    return stopWaiting;
+  }, [announce, seniorName]);
 
   const [typed, setTyped] = useState('');
   const typedInput = useRef<HTMLInputElement>(null);

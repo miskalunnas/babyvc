@@ -88,6 +88,8 @@ interface Options {
   respond: (utterance: string) => Promise<string>;
   /** Return true to take over what was said (for example, opening the camera) instead of replying. */
   intercept?: (utterance: string) => boolean;
+  /** Return true to stop listening as soon as this much has been heard, without waiting for silence. */
+  endEarly?: (heardSoFar: string) => boolean;
 }
 
 /**
@@ -95,7 +97,7 @@ interface Options {
  * Falls back gracefully: without speech recognition the caller can `submit` typed text,
  * and without speech synthesis the reply is shown as captions only.
  */
-export function useSpeech({ respond, intercept }: Options) {
+export function useSpeech({ respond, intercept, endEarly }: Options) {
   const [status, setStatus] = useState<VoiceStatus>('idle');
   const [heard, setHeard] = useState('');
   const [caption, setCaption] = useState<Caption | null>(null);
@@ -113,11 +115,13 @@ export function useSpeech({ respond, intercept }: Options) {
   const timers = useRef<number[]>([]);
   const respondRef = useRef(respond);
   const interceptRef = useRef(intercept);
+  const endEarlyRef = useRef(endEarly);
 
   useEffect(() => {
     respondRef.current = respond;
     interceptRef.current = intercept;
-  }, [respond, intercept]);
+    endEarlyRef.current = endEarly;
+  }, [respond, intercept, endEarly]);
 
   const clearTimers = useCallback(() => {
     for (const id of timers.current) window.clearTimeout(id);
@@ -265,6 +269,13 @@ export function useSpeech({ respond, intercept }: Options) {
       }
       latestText = `${finalText} ${interim}`.trim();
       if (thisTurn === turn.current) setHeard(latestText);
+      if (endEarlyRef.current?.(latestText)) {
+        try {
+          active.stop();
+        } catch {
+          // Already stopping.
+        }
+      }
     };
     active.onerror = (event) => {
       errorCode = event.error;
@@ -305,6 +316,17 @@ export function useSpeech({ respond, intercept }: Options) {
     }
   }, [beginTurn, submit]);
 
+  /** Says something on the companion's own initiative, such as a greeting, with live captions. */
+  const announce = useCallback(
+    (text: string) => {
+      const thisTurn = beginTurn();
+      setHeard('');
+      setNotice('none');
+      speak(text, thisTurn);
+    },
+    [beginTurn, speak],
+  );
+
   /** Stops listening or speaking and returns to idle. */
   const stop = useCallback(() => {
     beginTurn();
@@ -332,5 +354,5 @@ export function useSpeech({ respond, intercept }: Options) {
   // Leaving the screen (for example opening the Family view) ends the turn quietly.
   useEffect(() => () => void beginTurn(), [beginTurn]);
 
-  return { status, heard, caption, notice, canListen, voiceInputFailed, toggle, submit, stop };
+  return { status, heard, caption, notice, canListen, voiceInputFailed, toggle, submit, stop, announce };
 }

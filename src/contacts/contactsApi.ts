@@ -2,8 +2,10 @@
 export interface Contact {
   id: string;
   name: string;
-  /** Phone number or email address used for iMessage. */
+  /** Phone number or email address used for iMessage. May be empty for a demo contact. */
   handle: string;
+  /** For demos: sending to this contact looks real but never reaches Messages. */
+  demo?: boolean;
 }
 
 export async function fetchContacts(): Promise<Contact[]> {
@@ -34,20 +36,3 @@ export async function sendPhoto(contactId: string, image: string): Promise<void>
   if (!response.ok) throw new Error(`Sending answered ${response.status}`);
 }
 
-/** Someone from this Mac's Contacts app. */
-export interface MacContact {
-  name: string;
-  /** Phone numbers and emails. */
-  handles: string[];
-}
-
-export class ContactsNotAllowedError extends Error {}
-
-/** Reads this Mac's address book. The first time, macOS asks for permission. */
-export async function fetchMacContacts(): Promise<MacContact[]> {
-  const response = await fetch('/api/mac-contacts', { headers: { 'X-BabyVC': '1' } });
-  if (response.status === 403) throw new ContactsNotAllowedError('Contacts access is not allowed');
-  if (!response.ok) throw new Error(`Mac contacts answered ${response.status}`);
-  const body = (await response.json()) as { contacts: MacContact[] };
-  return body.contacts;
-}
