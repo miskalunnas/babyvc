@@ -1,0 +1,12 @@
+node_modules/
+dist/
+
+# Secrets: never commit real keys. Copy .env.example to .env.local instead.
+.env
+.env.*
+!.env.example
+
+*.log
+*.tsbuildinfo
+.DS_Store
+.vite/
