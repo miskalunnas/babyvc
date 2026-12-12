@@ -11,7 +11,7 @@ const ARIA_LABEL: Record<VoiceStatus, string> = {
   idle: 'Tap to talk',
   listening: 'Listening. Tap when you have finished.',
   thinking: 'One moment',
-  speaking: 'Speaking. Tap to stop.',
+  speaking: 'Speaking. Tap to talk.',
 };
 
 function MicIcon() {

@@ -334,12 +334,14 @@ export function useSpeech({ respond, intercept, endEarly }: Options) {
     setCaption(null);
   }, [beginTurn]);
 
-  /** The one big button: start listening, finish listening, or stop speaking. */
+  /**
+   * The one big button: start listening, or finish listening. Tapping while the companion is talking
+   * cuts it off and listens straight away, so a request is never lost to an extra tap.
+   */
   const toggle = useCallback(() => {
-    if (status === 'idle') listen();
+    if (status === 'idle' || status === 'speaking') listen();
     else if (status === 'listening') recognition.current?.stop();
-    else if (status === 'speaking') stop();
-  }, [status, listen, stop]);
+  }, [status, listen]);
 
   // Voices load asynchronously in most browsers; asking early means they are ready for the first reply.
   useEffect(() => {

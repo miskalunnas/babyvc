@@ -19,9 +19,7 @@ interface Props {
 /** Set once the greeting has been heard, so coming back from the Family view or the camera does not repeat it. */
 let greeted = false;
 
-function greetingFor(name: string): string {
-  return `Good morning ${name}, the weather is lovely today, you should go for a brisk walk today to enjoy it.`;
-}
+const GREETING = 'Good morning.';
 
 const NOTICE_TEXT: Record<Exclude<VoiceNotice, 'none'>, string> = {
   'not-heard': 'I did not catch that. Tap and try again.',
@@ -64,7 +62,7 @@ export function SeniorView({ seniorName, getState, recordCheckIn, onOpenFamily, 
   const { announce } = speech;
   useEffect(() => {
     if (greeted) return;
-    const text = greetingFor(seniorName);
+    const text = GREETING;
     // The words appear as captions right away. Browsers only allow speaking aloud after the page has
     // been tapped or clicked once, so without that it is spoken on the first tap instead.
     announce(text);
@@ -87,7 +85,7 @@ export function SeniorView({ seniorName, getState, recordCheckIn, onOpenFamily, 
     window.addEventListener('click', onFirstTouch, true);
     window.addEventListener('keydown', onFirstTouch, true);
     return stopWaiting;
-  }, [announce, seniorName]);
+  }, [announce]);
 
   const [typed, setTyped] = useState('');
   const typedInput = useRef<HTMLInputElement>(null);

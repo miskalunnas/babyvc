@@ -2,8 +2,9 @@
 export function wantsPhoto(text: string): boolean {
   const said = text.toLowerCase();
   return (
-    /\b(take|taking|snap|make|get)\b.*\b(picture|pictures|photo|photos|pic|selfie|snapshot)\b/.test(said) ||
-    /\b(selfie|camera)\b/.test(said)
+    /\b(take|taking|took|snap|make|get|want|like|need|capture|shoot)\b.*\b(picture|pictures|photo|photos|photograph|photographs|pic|pics|selfie|selfies|snapshot|snapshots)\b/.test(
+      said,
+    ) || /\b(selfie|selfies|camera)\b/.test(said)
   );
 }
 
