@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { wantsPhoto } from '../camera/photoCommands';
 import { ask } from '../companion/companion';
+import { WAKE_WORD, WAKE_WORD_SPELLINGS } from '../companion/wakeWord';
 import { DateTimeHeader } from '../components/DateTimeHeader';
 import { PhotoScreensaver } from '../components/PhotoScreensaver';
 import { PromptPills } from '../components/PromptPills';
@@ -83,7 +84,15 @@ export function SeniorView({
   }, [wake]);
 
   // "Take a picture" opens the camera the moment it is heard, without waiting for a pause.
-  const speech = useSpeech({ respond, intercept, endEarly: wantsPhoto, standby: !awake, onWake: wakeByVoice });
+  // The family photos stay up until the wake word is said, e.g. "Birdie" or "Birdie, take a picture".
+  const speech = useSpeech({
+    respond,
+    intercept,
+    endEarly: wantsPhoto,
+    standby: !awake,
+    wakeWords: WAKE_WORD_SPELLINGS,
+    onWake: wakeByVoice,
+  });
   const { status, caption, heard, notice, canListen, standbyListening, enableStandby, stop, announce } = speech;
 
   // Greet the senior once per visit, when the screen first wakes from the photo screensaver.
@@ -207,9 +216,11 @@ export function SeniorView({
       <PhotoScreensaver
         visible={!awake}
         seniorName={seniorName}
+        wakeWord={WAKE_WORD}
         voiceWakeActive={standbyListening}
         canEnableVoiceWake={canListen && !speech.voiceInputFailed}
-        onWake={wake}
+        // While listening for the name, a tap does not wake the screen; it does only when voice cannot work.
+        onWake={standbyListening ? () => undefined : wake}
         onEnableVoiceWake={enableStandby}
         onOpenFamily={onOpenFamily}
       />

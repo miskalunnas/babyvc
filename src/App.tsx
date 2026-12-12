@@ -16,7 +16,7 @@ export function App() {
   };
 
   if (view === 'family') return <FamilyView store={store} onClose={returnToSenior} />;
-  if (view === 'camera') return <CameraView onClose={returnToSenior} />;
+  if (view === 'camera') return <CameraView seniorName={store.state.seniorName} onClose={returnToSenior} />;
 
   return (
     <SeniorView

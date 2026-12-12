@@ -22,6 +22,8 @@ const SLIDE_MS = 9000;
 interface Props {
   visible: boolean;
   seniorName: string;
+  /** Said to wake the companion, e.g. "Birdie". */
+  wakeWord: string;
   voiceWakeActive: boolean;
   canEnableVoiceWake: boolean;
   onWake: () => void;
@@ -31,11 +33,12 @@ interface Props {
 
 /**
  * Full-screen family photo frame shown while the device is resting.
- * Speaking wakes the companion automatically; tapping anywhere also opens the main screen.
+ * Saying the wake word ("Birdie") wakes the companion. Tapping wakes it only when voice wake cannot run.
  */
 export function PhotoScreensaver({
   visible,
   seniorName,
+  wakeWord,
   voiceWakeActive,
   canEnableVoiceWake,
   onWake,
@@ -77,7 +80,7 @@ export function PhotoScreensaver({
         type="button"
         className="screensaver-wake"
         tabIndex={visible ? 0 : -1}
-        aria-label="Tap anywhere to wake your companion"
+        aria-label={voiceWakeActive ? `Say ${wakeWord} to wake your companion` : 'Tap anywhere to wake your companion'}
         onClick={onWake}
       />
 
@@ -105,7 +108,7 @@ export function PhotoScreensaver({
           {voiceWakeActive ? (
             <p className="screensaver-status">
               <span className="screensaver-dot" aria-hidden="true" />
-              Just speak to wake, or tap anywhere
+              Say &ldquo;{wakeWord}&rdquo; to wake
             </p>
           ) : canEnableVoiceWake ? (
             <div className="screensaver-enable-wrap">

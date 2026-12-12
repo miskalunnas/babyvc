@@ -14,6 +14,8 @@ import { fetchContacts, sendPhoto, type Contact } from '../contacts/contactsApi'
 import { getRecognitionCtor, getSynth, pickVoice, type Recognition } from '../voice/useSpeech';
 
 interface Props {
+  /** Used in the reminder after a picture is sent. */
+  seniorName: string;
   onClose: () => void;
 }
 
@@ -75,7 +77,7 @@ function nameList(contacts: Contact[]): string {
  * it by iMessage once confirmed.
  * Saying "close" or "done" goes back.
  */
-export function CameraView({ onClose }: Props) {
+export function CameraView({ seniorName, onClose }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const [mode, setMode] = useState<Mode>('starting');
@@ -181,14 +183,14 @@ export function CameraView({ onClose }: Props) {
       await sendPhoto(target.id, photo.url);
       setSentTo((names) => [...names, target.name]);
       setProblem('');
-      say(`Sent to ${target.name}.`);
+      say(`Sent, make sure you take your medication today ${seniorName}.`);
     } catch {
       setProblem(`I could not send it to ${target.name}. Please try again in a moment.`);
       say('I am sorry, that did not work.');
     }
     setTarget(null);
     setMode('review');
-  }, [photo, target]);
+  }, [photo, target, seniorName]);
 
   const cancelSend = useCallback(() => {
     setTarget(null);
