@@ -99,9 +99,14 @@ button {
   flex-direction: column;
 }
 
+.senior--resting {
+  visibility: hidden;
+}
+
 .senior-top {
   display: flex;
   justify-content: flex-end;
+  gap: 4px;
   min-height: 44px;
 }
 
@@ -889,6 +894,10 @@ button {
   .voice-dots span {
     opacity: 1;
   }
+
+  .screensaver-photo {
+    transform: none;
+  }
 }
 
 /* Camera */
@@ -1045,4 +1054,208 @@ button {
 
 .mac-handles .btn {
   font-weight: 500;
+}
+
+/* ---------- Full-screen photo screensaver ---------- */
+
+.screensaver {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #14191e;
+  color: #ffffff;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.55s ease, visibility 0.55s ease;
+}
+
+.screensaver--visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.screensaver-wake {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.screensaver-photos {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.screensaver-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scale(1.06);
+  transition: opacity 1.8s ease-in-out, transform 12s ease-out;
+}
+
+.screensaver-photo.is-active {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.screensaver-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(to bottom, rgba(16, 22, 27, 0.32) 0%, rgba(16, 22, 27, 0) 22%),
+    linear-gradient(to top, rgba(16, 22, 27, 0.78) 0%, rgba(16, 22, 27, 0.34) 34%, rgba(16, 22, 27, 0) 62%);
+}
+
+.screensaver-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+  padding: 14px clamp(16px, 4vw, 36px) 0;
+  pointer-events: none;
+}
+
+.screensaver-family {
+  pointer-events: auto;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  background: rgba(16, 22, 27, 0.28);
+  backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 15px;
+}
+
+.screensaver-family:hover {
+  background: rgba(16, 22, 27, 0.48);
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+.screensaver-bottom {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: clamp(20px, 4vw, 44px);
+  pointer-events: none;
+}
+
+.screensaver-clock {
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45);
+}
+
+.screensaver-time {
+  font-size: clamp(46px, 8vw, 84px);
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.screensaver-date {
+  margin-top: 6px;
+  font-size: clamp(22px, 3vw, 32px);
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.screensaver-greeting {
+  margin-top: 4px;
+  font-size: clamp(20px, 2.5vw, 26px);
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.screensaver-cue {
+  display: flex;
+  align-items: center;
+}
+
+.screensaver-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-radius: 999px;
+  background: rgba(16, 22, 27, 0.46);
+  backdrop-filter: blur(10px);
+  color: rgba(255, 255, 255, 0.96);
+  font-size: clamp(18px, 2.2vw, 22px);
+  font-weight: 500;
+}
+
+.screensaver-dot {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #8fd1a6;
+  box-shadow: 0 0 0 0 rgba(143, 209, 166, 0.7);
+  animation: wake-pulse 2.4s ease-out infinite;
+}
+
+@keyframes wake-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(143, 209, 166, 0.75);
+  }
+  70% {
+    box-shadow: 0 0 0 12px rgba(143, 209, 166, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(143, 209, 166, 0);
+  }
+}
+
+.screensaver-enable-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.screensaver-enable {
+  pointer-events: auto;
+  min-height: 52px;
+  padding: 0 22px;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border-radius: 999px;
+  background: rgba(79, 111, 92, 0.85);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.screensaver-enable:hover {
+  background: var(--sage);
+  border-color: #ffffff;
+}
+
+.screensaver-hint {
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 18px;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.5);
+}
+
+@media (min-width: 760px) {
+  .screensaver-bottom {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
 }
