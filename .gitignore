@@ -6,6 +6,10 @@ dist/
 .env.*
 !.env.example
 
+# Family phone numbers and emails for sending photos.
+contacts.local.json
+contacts.local.json.tmp
+
 *.log
 *.tsbuildinfo
 .DS_Store

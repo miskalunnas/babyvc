@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState, type FormEvent } from 'react';
+import { wantsPhoto } from '../camera/photoCommands';
 import { ask } from '../companion/companion';
 import { DateTimeHeader } from '../components/DateTimeHeader';
 import { PromptPills } from '../components/PromptPills';
@@ -11,6 +12,8 @@ interface Props {
   getState: DayStore['getState'];
   recordCheckIn: DayStore['recordCheckIn'];
   onOpenFamily: () => void;
+  /** Called when the senior asks to take a picture. */
+  onOpenCamera: () => void;
 }
 
 const NOTICE_TEXT: Record<Exclude<VoiceNotice, 'none'>, string> = {
@@ -26,7 +29,7 @@ function statusLabel(status: VoiceStatus, canListen: boolean): string {
   return canListen ? 'Tap to talk' : 'Type or tap a question';
 }
 
-export function SeniorView({ seniorName, getState, recordCheckIn, onOpenFamily }: Props) {
+export function SeniorView({ seniorName, getState, recordCheckIn, onOpenFamily, onOpenCamera }: Props) {
   const respond = useCallback(
     async (utterance: string) => {
       const now = new Date();
@@ -37,7 +40,16 @@ export function SeniorView({ seniorName, getState, recordCheckIn, onOpenFamily }
     [getState, recordCheckIn],
   );
 
-  const speech = useSpeech({ respond });
+  const intercept = useCallback(
+    (utterance: string) => {
+      if (!wantsPhoto(utterance)) return false;
+      onOpenCamera();
+      return true;
+    },
+    [onOpenCamera],
+  );
+
+  const speech = useSpeech({ respond, intercept });
   const { status, caption, heard, notice, canListen } = speech;
 
   const [typed, setTyped] = useState('');
