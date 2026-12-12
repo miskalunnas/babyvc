@@ -31,7 +31,7 @@ interface RecognitionEvent {
   resultIndex: number;
   results: { length: number; [index: number]: RecognitionResult };
 }
-interface Recognition {
+export interface Recognition {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
@@ -43,14 +43,14 @@ interface Recognition {
   stop(): void;
   abort(): void;
 }
-type RecognitionCtor = new () => Recognition;
+export type RecognitionCtor = new () => Recognition;
 
-function getRecognitionCtor(): RecognitionCtor | undefined {
+export function getRecognitionCtor(): RecognitionCtor | undefined {
   const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 }
 
-function getSynth(): SpeechSynthesis | undefined {
+export function getSynth(): SpeechSynthesis | undefined {
   return typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window
     ? window.speechSynthesis
     : undefined;
@@ -65,7 +65,7 @@ const VOICE_PREFERENCES = [
   /zira|hazel|susan/i,
 ];
 
-function pickVoice(synth: SpeechSynthesis): SpeechSynthesisVoice | undefined {
+export function pickVoice(synth: SpeechSynthesis): SpeechSynthesisVoice | undefined {
   const english = synth.getVoices().filter((voice) => voice.lang.toLowerCase().startsWith('en'));
   for (const pattern of VOICE_PREFERENCES) {
     const match = english.find((voice) => pattern.test(voice.name));
@@ -86,6 +86,8 @@ function wordEnds(text: string): number[] {
 interface Options {
   /** Produces the companion's reply to what was said. */
   respond: (utterance: string) => Promise<string>;
+  /** Return true to take over what was said (for example, opening the camera) instead of replying. */
+  intercept?: (utterance: string) => boolean;
 }
 
 /**
@@ -93,7 +95,7 @@ interface Options {
  * Falls back gracefully: without speech recognition the caller can `submit` typed text,
  * and without speech synthesis the reply is shown as captions only.
  */
-export function useSpeech({ respond }: Options) {
+export function useSpeech({ respond, intercept }: Options) {
   const [status, setStatus] = useState<VoiceStatus>('idle');
   const [heard, setHeard] = useState('');
   const [caption, setCaption] = useState<Caption | null>(null);
@@ -110,10 +112,12 @@ export function useSpeech({ respond }: Options) {
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
   const timers = useRef<number[]>([]);
   const respondRef = useRef(respond);
+  const interceptRef = useRef(intercept);
 
   useEffect(() => {
     respondRef.current = respond;
-  }, [respond]);
+    interceptRef.current = intercept;
+  }, [respond, intercept]);
 
   const clearTimers = useCallback(() => {
     for (const id of timers.current) window.clearTimeout(id);
@@ -214,6 +218,13 @@ export function useSpeech({ respond }: Options) {
       const said = raw.trim();
       if (!said) return;
       const thisTurn = beginTurn();
+      if (interceptRef.current?.(said)) {
+        setHeard('');
+        setCaption(null);
+        setNotice('none');
+        setStatus('idle');
+        return;
+      }
       setHeard(said);
       setCaption(null);
       setNotice('none');

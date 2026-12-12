@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { PhotoContacts } from '../components/PhotoContacts';
 import { guessKind, sortByTime } from '../state/items';
 import { repeatStats } from '../state/signals';
 import { extractTime, formatAgo, formatClock, formatLongDate, formatTime, formatWeekdayShort } from '../state/time';
@@ -265,6 +266,8 @@ export function FamilyView({ store, onClose }: Props) {
         <h3>Add something for today</h3>
         <ItemForm submitLabel="Add" onSubmit={store.addItem} />
       </section>
+
+      <PhotoContacts seniorName={name} />
 
       <section className="card" aria-labelledby="signal-heading">
         <h2 id="signal-heading">Activity and memory signal</h2>
