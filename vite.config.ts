@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { createCompanionHandler, type CompanionApiConfig } from './server/companionApi.ts';
-import { handleContacts, handleMacContacts, handleSendPhoto } from './server/messagesApi.ts';
+import { handleContacts, handleSendPhoto } from './server/messagesApi.ts';
 
 /** Serves POST /api/companion from the Vite server itself, so `npm run dev` is all you need. */
 function companionApi(config: CompanionApiConfig): Plugin {
@@ -11,13 +11,11 @@ function companionApi(config: CompanionApiConfig): Plugin {
     configureServer(server) {
       server.middlewares.use('/api/companion', (req, res) => void handle(req, res));
       server.middlewares.use('/api/contacts', (req, res) => void handleContacts(req, res));
-      server.middlewares.use('/api/mac-contacts', (req, res) => void handleMacContacts(req, res));
       server.middlewares.use('/api/send-photo', (req, res) => void handleSendPhoto(req, res));
     },
     configurePreviewServer(server) {
       server.middlewares.use('/api/companion', (req, res) => void handle(req, res));
       server.middlewares.use('/api/contacts', (req, res) => void handleContacts(req, res));
-      server.middlewares.use('/api/mac-contacts', (req, res) => void handleMacContacts(req, res));
       server.middlewares.use('/api/send-photo', (req, res) => void handleSendPhoto(req, res));
     },
   };

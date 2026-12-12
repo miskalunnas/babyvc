@@ -1,4 +1,6 @@
-node_modules/
+# Dependencies. node_modules links to node_modules.nosync, which iCloud Drive does not sync.
+node_modules
+node_modules.nosync/
 dist/
 
 # Secrets: never commit real keys. Copy .env.example to .env.local instead.

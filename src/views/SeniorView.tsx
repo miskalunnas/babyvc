@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { wantsPhoto } from '../camera/photoCommands';
 import { ask } from '../companion/companion';
+import { WAKE_WORD, WAKE_WORD_SPELLINGS } from '../companion/wakeWord';
 import { DateTimeHeader } from '../components/DateTimeHeader';
 import { PhotoScreensaver } from '../components/PhotoScreensaver';
 import { PromptPills } from '../components/PromptPills';
@@ -18,6 +19,11 @@ interface Props {
   /** False on initial open (shows the photo screensaver); true when returning from Family or Camera. */
   initialAwake?: boolean;
 }
+
+/** Set once the greeting has been heard, so coming back from the Family view or the camera does not repeat it. */
+let greeted = false;
+
+const GREETING = 'Good morning.';
 
 /** Return gently to the photo screensaver after this much quiet time on the active screen. */
 const IDLE_TO_SCREENSAVER_MS = 25000;
@@ -70,8 +76,33 @@ export function SeniorView({
     [onOpenCamera],
   );
 
-  const speech = useSpeech({ respond, intercept, standby: !awake, onWake: wake });
-  const { status, caption, heard, notice, canListen, standbyListening, enableStandby, stop } = speech;
+  // Set when the screen was woken by speech, so the greeting does not talk over what was said.
+  const wokeByVoice = useRef(false);
+  const wakeByVoice = useCallback(() => {
+    wokeByVoice.current = true;
+    wake();
+  }, [wake]);
+
+  // "Take a picture" opens the camera the moment it is heard, without waiting for a pause.
+  // The family photos stay up until the wake word is said, e.g. "Birdie" or "Birdie, take a picture".
+  const speech = useSpeech({
+    respond,
+    intercept,
+    endEarly: wantsPhoto,
+    standby: !awake,
+    wakeWords: WAKE_WORD_SPELLINGS,
+    onWake: wakeByVoice,
+  });
+  const { status, caption, heard, notice, canListen, standbyListening, enableStandby, stop, announce } = speech;
+
+  // Greet the senior once per visit, when the screen first wakes from the photo screensaver.
+  // Waking by tap counts as the click browsers require before speaking aloud. Waking by voice
+  // skips the greeting, so it never talks over what the senior just said.
+  useEffect(() => {
+    if (!awake || greeted) return;
+    greeted = true;
+    if (!wokeByVoice.current) announce(GREETING);
+  }, [awake, announce]);
 
   const [typed, setTyped] = useState('');
   const typedInput = useRef<HTMLInputElement>(null);
@@ -185,9 +216,11 @@ export function SeniorView({
       <PhotoScreensaver
         visible={!awake}
         seniorName={seniorName}
+        wakeWord={WAKE_WORD}
         voiceWakeActive={standbyListening}
         canEnableVoiceWake={canListen && !speech.voiceInputFailed}
-        onWake={wake}
+        // While listening for the name, a tap does not wake the screen; it does only when voice cannot work.
+        onWake={standbyListening ? () => undefined : wake}
         onEnableVoiceWake={enableStandby}
         onOpenFamily={onOpenFamily}
       />

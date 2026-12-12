@@ -84,13 +84,49 @@ function wordEnds(text: string): number[] {
   return ends;
 }
 
+/** Lowercase words with punctuation removed, e.g. "Birdie, take a picture!" -> ["birdie", "take", "a", "picture"]. */
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}'\s]/gu, ' ').split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Where the wake word ends in `text`, or -1 if it was not said. `spellings` lists every way it may be
+ * written ("Birdie", "Birdy", "Bertie"). Only whole words count, so "bird" or "birds" never wake it.
+ */
+function wakeWordEnd(text: string, spellings: readonly string[]): number {
+  const targets = spellings.flatMap((s) => wordsOf(s).slice(0, 1));
+  if (targets.length === 0) return -1;
+  const pattern = /[\p{L}\p{N}']+/gu;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    const word = match[0].toLowerCase();
+    if (targets.includes(word)) {
+      return match.index + match[0].length;
+    }
+  }
+  return -1;
+}
+
+/** What was said after the wake word, e.g. "Birdie, take a picture" -> "take a picture". */
+function afterWakeWord(text: string, spellings: readonly string[]): string {
+  const end = wakeWordEnd(text, spellings);
+  return end < 0 ? '' : text.slice(end).replace(/^[\s,.!?;:-]+/, '').trim();
+}
+
 interface Options {
   /** Produces the companion's reply to what was said. */
   respond: (utterance: string) => Promise<string>;
   /** Return true to take over what was said (for example, opening the camera) instead of replying. */
   intercept?: (utterance: string) => boolean;
-  /** When true, listen quietly in the background and call `onWake` as soon as someone speaks. */
+  /** Return true to stop listening as soon as this much has been heard, without waiting for silence. */
+  endEarly?: (heardSoFar: string) => boolean;
+  /**
+   * When true, listen quietly in the background and call `onWake` once someone says the wake word
+   * (or, without one, as soon as anyone speaks).
+   */
   standby?: boolean;
+  /** Ways of writing the word that wakes the screen from standby, e.g. ["birdie", "birdy"]. */
+  wakeWords?: readonly string[];
   onWake?: () => void;
 }
 
@@ -101,7 +137,7 @@ interface Options {
  * Falls back gracefully: without speech recognition the caller can `submit` typed text,
  * and without speech synthesis the reply is shown as captions only.
  */
-export function useSpeech({ respond, intercept, standby = false, onWake }: Options) {
+export function useSpeech({ respond, intercept, endEarly, standby = false, wakeWords, onWake }: Options) {
   const [status, setStatus] = useState<VoiceStatus>('idle');
   const [heard, setHeard] = useState('');
   const [caption, setCaption] = useState<Caption | null>(null);
@@ -125,15 +161,19 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
   const timers = useRef<number[]>([]);
   const respondRef = useRef(respond);
   const interceptRef = useRef(intercept);
+  const endEarlyRef = useRef(endEarly);
   const standbyRef = useRef(standby);
+  const wakeWordsRef = useRef(wakeWords);
   const onWakeRef = useRef(onWake);
 
   useEffect(() => {
     respondRef.current = respond;
     interceptRef.current = intercept;
+    endEarlyRef.current = endEarly;
     standbyRef.current = standby;
+    wakeWordsRef.current = wakeWords;
     onWakeRef.current = onWake;
-  }, [respond, intercept, standby, onWake]);
+  }, [respond, intercept, endEarly, standby, wakeWords, onWake]);
 
   const clearTimers = useCallback(() => {
     for (const id of timers.current) window.clearTimeout(id);
@@ -283,6 +323,13 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
       }
       latestText = `${finalText} ${interim}`.trim();
       if (thisTurn === turn.current) setHeard(latestText);
+      if (endEarlyRef.current?.(latestText)) {
+        try {
+          active.stop();
+        } catch {
+          // Already stopping.
+        }
+      }
     };
     active.onerror = (event) => {
       errorCode = event.error;
@@ -327,6 +374,17 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
     }
   }, [beginTurn, submit]);
 
+  /** Says something on the companion's own initiative, such as a greeting, with live captions. */
+  const announce = useCallback(
+    (text: string) => {
+      const thisTurn = beginTurn();
+      setHeard('');
+      setNotice('none');
+      speak(text, thisTurn);
+    },
+    [beginTurn, speak],
+  );
+
   /** Background listening during the photo screensaver: wakes and captures the first spoken sentence. */
   const startStandby = useCallback(() => {
     const Ctor = getRecognitionCtor();
@@ -358,9 +416,16 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
       onWakeRef.current?.();
     };
 
-    active.onspeechstart = () => {
-      wakeNow();
-    };
+    const word = wakeWordsRef.current && wakeWordsRef.current.length > 0 ? wakeWordsRef.current : null;
+    /** With a wake word, only what comes after it is the request. */
+    const requestIn = (text: string) => (word ? afterWakeWord(text, word) : text);
+
+    // Without a wake word, any speech wakes the screen at once.
+    if (!word) {
+      active.onspeechstart = () => {
+        wakeNow();
+      };
+    }
     active.onresult = (event) => {
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
@@ -369,10 +434,18 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
         else interim += result[0].transcript;
       }
       latestText = `${finalText} ${interim}`.trim();
-      if (thisTurn !== turn.current) return;
-      if (latestText) {
-        wakeNow();
-        setHeard(latestText);
+      if (thisTurn !== turn.current || !latestText) return;
+      // Other talking in the room is ignored until the wake word is heard.
+      if (!woke && word && wakeWordEnd(latestText, word) < 0) return;
+      wakeNow();
+      const request = requestIn(latestText);
+      setHeard(request);
+      if (request && endEarlyRef.current?.(request)) {
+        try {
+          active.stop();
+        } catch {
+          // Already stopping.
+        }
       }
     };
     active.onerror = (event) => {
@@ -384,11 +457,13 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
       isStandbySession.current = false;
 
       const said = (finalText || latestText).trim();
-      if (said) {
+      if (woke) {
         standbyBlocked.current = false;
         setVoiceInputFailed(false);
-        if (!woke) wakeNow();
-        void submit(said);
+        const request = requestIn(said);
+        // "Birdie, take a picture" is handled at once; "Birdie" on its own listens for the request.
+        if (request) void submit(request);
+        else listen();
         return;
       }
 
@@ -405,13 +480,7 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
         return;
       }
 
-      if (woke) {
-        // Sound woke the screen, but no words came through; leave the screen awake and calm.
-        setStatus('idle');
-        return;
-      }
-
-      // Silence timeout in standby: listen again after a brief pause.
+      // Silence, or talking without the wake word: listen again after a brief pause.
       if (standbyRef.current) {
         const delay = errorCode === 'network' ? 3000 : 350;
         timers.current.push(
@@ -437,7 +506,7 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
       standbyBlocked.current = true;
       setStandbyListening(false);
     }
-  }, [beginTurn, submit]);
+  }, [beginTurn, submit, listen]);
 
   /** Lets the user explicitly enable voice-wake from the screensaver if auto-start needed a tap. */
   const enableStandby = useCallback(() => {
@@ -463,12 +532,14 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
     setCaption(null);
   }, [beginTurn]);
 
-  /** The one big button: start listening, finish listening, or stop speaking. */
+  /**
+   * The one big button: start listening, or finish listening. Tapping while the companion is talking
+   * cuts it off and listens straight away, so a request is never lost to an extra tap.
+   */
   const toggle = useCallback(() => {
-    if (status === 'idle') listen();
+    if (status === 'idle' || status === 'speaking') listen();
     else if (status === 'listening') recognition.current?.stop();
-    else if (status === 'speaking') stop();
-  }, [status, listen, stop]);
+  }, [status, listen]);
 
   // Voices load asynchronously in most browsers; asking early means they are ready for the first reply.
   useEffect(() => {
@@ -495,5 +566,6 @@ export function useSpeech({ respond, intercept, standby = false, onWake }: Optio
     toggle,
     submit,
     stop,
+    announce,
   };
 }

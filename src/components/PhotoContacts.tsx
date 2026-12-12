@@ -1,116 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import {
-  ContactsNotAllowedError,
-  fetchContacts,
-  fetchMacContacts,
-  saveContacts,
-  type Contact,
-  type MacContact,
-} from '../contacts/contactsApi';
-
-/** How many search results to show at once; typing narrows the list. */
-const MAX_RESULTS = 25;
-
-/** True when two phone numbers or emails are the same apart from spacing and punctuation. */
-function sameHandle(a: string, b: string): boolean {
-  return a.replace(/[^\w@.+]/g, '').toLowerCase() === b.replace(/[^\w@.+]/g, '').toLowerCase();
-}
-
-interface PickerProps {
-  existing: Contact[];
-  onAdd: (name: string, handle: string) => Promise<boolean>;
-}
-
-/** Search this Mac's Contacts app and add someone with one tap. */
-function MacContactPicker({ existing, onAdd }: PickerProps) {
-  const [macContacts, setMacContacts] = useState<MacContact[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
-
-  const load = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setMacContacts(await fetchMacContacts());
-    } catch (cause) {
-      setError(
-        cause instanceof ContactsNotAllowedError
-          ? 'This Mac did not allow access to Contacts. Turn it on in System Settings \u2192 Privacy & Security \u2192 Contacts (and Automation), for the app running npm run dev, then try again.'
-          : 'Contacts could not be read just now. Check that a macOS permission window is not waiting, then try again.',
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (!macContacts) {
-    return (
-      <div className="mac-picker">
-        <button type="button" className="btn" onClick={() => void load()} disabled={loading}>
-          {loading ? 'Reading contacts\u2026' : 'Choose from this Mac\u2019s contacts'}
-        </button>
-        {loading && <p className="muted small">If macOS asks for permission to use Contacts, click OK.</p>}
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const matches = macContacts.filter((c) => words.every((w) => c.name.toLowerCase().includes(w)));
-
-  return (
-    <div className="mac-picker">
-      <div className="field">
-        <label htmlFor="mac-search">Search this Mac&rsquo;s contacts ({macContacts.length})</label>
-        <input
-          id="mac-search"
-          type="search"
-          value={query}
-          placeholder="Type a name"
-          autoComplete="off"
-          autoFocus
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-      <ul className="mac-results">
-        {matches.length === 0 && <li className="muted">No one by that name.</li>}
-        {matches.slice(0, MAX_RESULTS).map((person) => (
-          <li key={`${person.name}-${person.handles[0]}`} className="mac-result">
-            <p className="context-text">{person.name}</p>
-            <div className="mac-handles">
-              {person.handles.map((handle) => {
-                const added = existing.some((c) => sameHandle(c.handle, handle));
-                return (
-                  <button
-                    key={handle}
-                    type="button"
-                    className="btn"
-                    disabled={added}
-                    aria-label={added ? `${person.name} at ${handle} is added` : `Add ${person.name} at ${handle}`}
-                    onClick={() => void onAdd(person.name, handle)}
-                  >
-                    {added ? `Added \u00B7 ${handle}` : `Add \u00B7 ${handle}`}
-                  </button>
-                );
-              })}
-            </div>
-          </li>
-        ))}
-        {matches.length > MAX_RESULTS && (
-          <li className="muted small">Showing {MAX_RESULTS} of {matches.length}. Type more of the name to narrow it down.</li>
-        )}
-      </ul>
-      <button type="button" className="btn btn--quiet" onClick={() => setMacContacts(null)}>
-        Close contacts
-      </button>
-    </div>
-  );
-}
+import { fetchContacts, saveContacts, type Contact } from '../contacts/contactsApi';
 
 interface Props {
   seniorName: string;
@@ -121,6 +10,7 @@ export function PhotoContacts({ seniorName }: Props) {
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
+  const [demo, setDemo] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -143,18 +33,17 @@ export function PhotoContacts({ seniorName }: Props) {
     }
   };
 
-  const add = async (newName: string, newHandle: string) => {
-    if (!contacts) return false;
-    return store([...contacts, { id: crypto.randomUUID(), name: newName.trim(), handle: newHandle.trim() }]);
-  };
-
   const onAdd = async (event: FormEvent) => {
     event.preventDefault();
-    if (!name.trim() || !handle.trim() || !contacts) return;
-    const added = await add(name, handle);
+    if (!name.trim() || (!handle.trim() && !demo) || !contacts) return;
+    const added = await store([
+      ...contacts,
+      { id: crypto.randomUUID(), name: name.trim(), handle: handle.trim(), ...(demo ? { demo } : {}) },
+    ]);
     if (added) {
       setName('');
       setHandle('');
+      setDemo(false);
     }
   };
 
@@ -172,9 +61,28 @@ export function PhotoContacts({ seniorName }: Props) {
           <li key={contact.id} className="context-row contact-row">
             <div className="context-main">
               <p className="context-text">{contact.name}</p>
-              <p className="muted small">{contact.handle}</p>
+              <p className="muted small">
+                {contact.demo ? 'Demo \u00B7 pictures are not really sent' : contact.handle}
+              </p>
             </div>
             <div className="context-actions">
+              <label className="demo-toggle">
+                <input
+                  type="checkbox"
+                  checked={contact.demo === true}
+                  disabled={!contact.demo && !contact.handle}
+                  onChange={(event) =>
+                    void store(
+                      contacts.map((c) => {
+                        if (c.id !== contact.id) return c;
+                        const { demo: _old, ...rest } = c;
+                        return event.target.checked ? { ...rest, demo: true } : rest;
+                      }),
+                    )
+                  }
+                />
+                Pretend to send
+              </label>
               <button
                 type="button"
                 className="btn btn--quiet"
@@ -189,8 +97,6 @@ export function PhotoContacts({ seniorName }: Props) {
       </ul>
 
       <h3>Add someone</h3>
-      {contacts && <MacContactPicker existing={contacts} onAdd={add} />}
-      <p className="muted small">Or type their details:</p>
       <form className="item-form" onSubmit={(event) => void onAdd(event)}>
         <div className="field">
           <label htmlFor="contact-name">Name {seniorName} will say</label>
@@ -204,7 +110,7 @@ export function PhotoContacts({ seniorName }: Props) {
           />
         </div>
         <div className="field">
-          <label htmlFor="contact-handle">iMessage phone number or email</label>
+          <label htmlFor="contact-handle">iMessage phone number or email{demo ? ' (optional)' : ''}</label>
           <input
             id="contact-handle"
             type="text"
@@ -214,8 +120,16 @@ export function PhotoContacts({ seniorName }: Props) {
             onChange={(event) => setHandle(event.target.value)}
           />
         </div>
+        <label className="demo-toggle">
+          <input type="checkbox" checked={demo} onChange={(event) => setDemo(event.target.checked)} />
+          Pretend to send (for demos: looks real, but nothing is sent)
+        </label>
         <div className="item-form-actions">
-          <button type="submit" className="btn btn--primary" disabled={!name.trim() || !handle.trim() || !contacts}>
+          <button
+            type="submit"
+            className="btn btn--primary"
+            disabled={!name.trim() || (!handle.trim() && !demo) || !contacts}
+          >
             Add
           </button>
         </div>
